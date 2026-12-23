@@ -25,10 +25,15 @@ type OrderService interface {
 type Handler struct {
 	service OrderService
 	logger  *slog.Logger
+	notify  func(context.Context, int64)
 }
 
 func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
-	h := &Handler{service: service, logger: logger}
+	return NewRouterWithNotifier(service, logger, nil)
+}
+
+func NewRouterWithNotifier(service OrderService, logger *slog.Logger, notify func(context.Context, int64)) http.Handler {
+	h := &Handler{service: service, logger: logger, notify: notify}
 	router := chi.NewRouter()
 	router.Use(requestLoggingMiddleware(logger))
 	router.Use(recoveryMiddleware(logger))
@@ -69,6 +74,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.handleError(w, err)
 		return
+	}
+	if h.notify != nil {
+		h.notify(r.Context(), value.ID)
 	}
 	writeJSON(w, http.StatusCreated, value)
 }
@@ -135,7 +143,6 @@ func readID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// decodeJSON принимает ровно один JSON-объект и ограничивает размер тела.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	decoder := json.NewDecoder(r.Body)

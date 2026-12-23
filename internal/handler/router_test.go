@@ -40,6 +40,30 @@ func (s *serviceStub) History(ctx context.Context, id int64) ([]order.StatusChan
 	return s.history(ctx, id)
 }
 
+func TestCreateNotifiesOnlyAfterSuccessfulCreate(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var notifiedID int64
+	stub := &serviceStub{
+		create: func(_ context.Context, input order.CreateOrderInput) (order.Order, error) {
+			if len(input.Items) == 0 {
+				return order.Order{}, order.ErrInvalidOrder
+			}
+			return order.Order{ID: 42}, nil
+		},
+	}
+	router := handler.NewRouterWithNotifier(stub, logger, func(_ context.Context, id int64) { notifiedID = id })
+
+	bad := httptest.NewRecorder()
+	router.ServeHTTP(bad, httptest.NewRequest(http.MethodPost, "/api/v1/orders", strings.NewReader(`{}`)))
+	require.Equal(t, http.StatusBadRequest, bad.Code)
+	require.Zero(t, notifiedID)
+
+	good := httptest.NewRecorder()
+	router.ServeHTTP(good, httptest.NewRequest(http.MethodPost, "/api/v1/orders", strings.NewReader(`{"items":[{"name":"x","quantity":1,"price":2}]}`)))
+	require.Equal(t, http.StatusCreated, good.Code)
+	require.EqualValues(t, 42, notifiedID)
+}
+
 func TestRouter(t *testing.T) {
 	t.Parallel()
 	service := &serviceStub{
